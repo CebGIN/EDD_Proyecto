@@ -1,6 +1,7 @@
 #include "./csvReader/csvReader.hpp"
-#include "./external/GuayabaEngine/GuayabaConsoleEngine.hpp"
 #include "./scenes/scenes.hpp"
+
+#include <guayaba/Guayaba.hpp>
 
 int main() {
   AppState state;
@@ -14,8 +15,9 @@ int main() {
   }
   delete members;
 
-  SceneManager::getInstance().changeScene(createMainMenu(state));
-  SceneManager::getInstance().startRunning();
+  guayaba::SceneManager::get_instance().set_target_fps(30);
+  guayaba::SceneManager::get_instance().change_scene(createMainMenu(state));
+  guayaba::SceneManager::get_instance().start_running();
 
   return 0;
 }

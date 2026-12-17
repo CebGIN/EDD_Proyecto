@@ -1,43 +1,124 @@
-# Una Familia de la Mafia - Sistema de Sucesión
+# La Familia — Mafia Succession System
 
-Este proyecto implementa el sistema de sucesión para una familia de la mafia italiana. Utiliza una estructura de Árbol Binario y una Lista Enlazada propia para el manejo principal de los datos. La interfaz es controlada mediante el motor gráfico en consola GuayabaConsoleEngine.
+A terminal UI project for a data structures course: it models the succession rules of an
+Italian mafia family using a **binary tree** and a **custom linked list** (`cde::LinkedList`),
+with CSV persistence and an interactive TUI built on
+[GuayabaTUIEngine](https://github.com/CebGIN/GuayabaTUIEngine) v1.4.0-alpha.
 
-## Estructura del Proyecto
-- `data/`: Contiene los datos de prueba `test_data.csv`.
-- `src/`: Contiene el código fuente organizado en carpetas:
-  - `csvReader/`: Carga y guardado de los datos de la familia desde/hacia archivos `.csv`.
-  - `mafiaFamily/`: Lógica central del negocio (construcción del árbol `MafiaTree` y algoritmos de sucesión).
-  - `scenes/`: Componentes de UI construidos con GuayabaConsoleEngine.
-  - `external/`: Archivos base del motor y utilidades (`CGINDE.hpp`, `BinaryTree`).
+The application loads family members from `data/test_data.csv`, lets you inspect the
+current succession line and the full hierarchy, edit any member, and persist changes back
+to the CSV. Succession is evaluated automatically when the boss dies, is jailed, or
+reaches age 70, following the project's six succession rules.
 
-## Compilación y Ejecución
+## Project Structure
 
-!Importante Para que los datos sean leídos correctamente se debe ejecutar la aplicación desde una terminal posicionada en la carpeta raíz del proyecto.
+```
+data/
+  test_data.csv              Sample family data (CSV)
+src/
+  main.cpp                   Entry point: loads CSV, builds tree, starts UI
+  scenes/
+    scenes.hpp               UI scenes built with GuayabaTUIEngine
+  csvReader/
+    csvReader.hpp/.cpp       CSV loading/saving and FamilyMember model
+  mafiaFamily/
+    mafiaTree.hpp/.cpp       MafiaTree and succession algorithm
+  external/
+    BinaryTree/              Generic binary tree used by MafiaTree
+    CGINDE.hpp               Custom cde::LinkedList used by the business logic
+CMakeLists.txt               CMake build (fetches GuayabaTUIEngine)
+Makefile                     Convenience wrapper around CMake
+compile.bat                  Windows CMake build helper
+```
+
+Business logic (`mafiaTree`, `csvReader`, `BinaryTree`, `CGINDE.hpp`) is kept separate from
+the presentation layer in `src/scenes/scenes.hpp` and `src/main.cpp`. UI nodes used:
+`Node`, `PanelContainer`, `NodeTextMatrix`, `Label`, `Button`, `LineEdit`, `ListView`, and
+`Script` for keyboard shortcuts and focus handling.
+
+## Build and Run
+
+Requirements: CMake >= 3.16, a C++17 compiler (g++, clang++ or MSVC), and network access the
+first time CMake configures the project (to fetch GuayabaTUIEngine). Run the binary from
+the repository root, since the CSV path is relative.
+
+### Linux / macOS
+
+```bash
+cmake -S . -B build
+cmake --build build
+./build/mafia_system
+```
+
+Or with the Makefile wrapper:
+
+```bash
+make        # configure + build
+make run    # build + run from the repository root
+make clean  # remove build/
+```
 
 ### Windows
-Nota: se requiere tener instalado g++ y CMake.
-Se han añadido varias herramientas para facilitar la compilación en Windows:
-*   **Batch**: Ejecuta `compile.bat` para una compilación rápida con `g++`.
-*   **VS Code**: Presiona `Ctrl+Shift+B` para compilar automáticamente usando la tarea configurada.
-*   **CMake**: Si tienes CMake instalado, puedes usar `cmake -B build` y `cmake --build build`.
 
-### Linux
-Se incluye un `Makefile` para facilitar la construcción:
-*   **Para compilar**: Ejecuta el comando `make` en la raíz del proyecto.
-*   **Para ejecutar**: Usa `make run` o `./bin/mafia_system`.
-*   **Limpiar binarios**: `make clean`.
+```bat
+cmake -S . -B build
+cmake --build build --config Release
+build\Release\mafia_system.exe
+```
 
-## Interfaz Gráfica
-La interfaz gráfica en consola ofrece 4 opciones principales:
-1. **Ver línea de sucesión**: Muestra en la terminal los miembros de la familia ordenados mediante un pre-order iterando únicamente los que se encuentran vivos y en libertad.
-2. **Modificar miembro**: Permite cambiar atributos del miembro de la familia buscando por su `id`. Al hacerlo, si el miembro es el jefe actual y muere, es encarcelado, o es mayor o igual a 70 años, se activará la cadena de sucesión automática.
-3. **Guardar cambios**: Escribe los datos nuevamente al archivo `csv`, conservando los cambios hechos en tiempo de ejecución.
-4. **Salir**: Cierra el motor y la aplicación de consola.
+`compile.bat` runs those CMake commands for you. With MinGW/Ninja the executable is
+`build\mafia_system.exe`.
 
-## Requisitos y Observaciones Satisfechas
-- **Árbol Binario**: La jerarquía se construye con una estructura de un padre y máximo dos sucesores.
-- **Línea de Sucesión actual**: Implementada y mostrando solo miembros disponibles (vivos).
-- **Sucesión Automática**: El algoritmo completo con las 6 reglas para buscar y promover dentro del árbol se encuentra en el método `evaluateSuccession()` de la clase `MafiaTree`.
-- **Modificación y Guardado**: Integrada, a su vez se puede persistir la información escribiendo al CSV.
-- **Carpeta de binarios e src**: Respetada mediante el `Makefile`.
-- **Restricción de Vectores**: Las estructuras de datos principales de listas (como obtener la lista de los sucesores) han sido refactorizadas y manejan `cde::LinkedList` para cumplir con las reglas en todo el flujo local.
+### Offline build (local GuayabaTUIEngine checkout)
+
+```bash
+cmake -S . -B build -DFETCHCONTENT_SOURCE_DIR_GUAYABATUIENGINE=/path/to/GuayabaTUIEngine
+cmake --build build
+```
+
+## Using the App
+
+The main menu offers five actions, usable with a mouse click, `Tab` + `Enter`, or the number
+keys `1`-`5`:
+
+1. **View succession line** — shows members in pre-order (alive members; the current boss is
+   highlighted).
+2. **View full tree** — indented hierarchy with `[BOSS]`, `[MUERTO]` and `[CARCEL]` markers.
+3. **Modify member** — type a member ID and press `Enter` or click **Buscar**; edit name,
+   last name, gender, age, dead and jail flags, then **GUARDAR CAMBIOS Y VOLVER** applies
+   `MafiaTree::updateMember()` (which triggers automatic succession when required).
+4. **Save changes to CSV** — writes the current tree back to `data/test_data.csv`.
+5. **Exit**.
+
+In list and detail scenes, `M` (or `Esc`) returns to the main menu; lists scroll with the
+mouse wheel or arrow keys when focused, and `Tab` moves focus between controls.
+
+## Status Notes
+
+- Migrated from the legacy header-only `GuayabaConsoleEngine` to the current
+  **GuayabaTUIEngine** library (`v1.4.0-alpha`, pulled via CMake `FetchContent`). The old
+  engine headers were removed.
+- `src/external/CGINDE.hpp` is **kept intentionally**: it provides the custom
+  `cde::LinkedList` required by the project's data-structure constraints and used by the
+  unchanged business logic; it is not part of the old UI engine.
+- Compiled binaries and object files are no longer tracked; see `.gitignore`. Build with
+  CMake (or `make`) instead.
+- Data path is `data/test_data.csv` (moved from `bin/test_data.csv`).
+
+## Resumen en Español
+
+Sistema de sucesión de una familia mafiosa implementado con un árbol binario propio y una
+lista enlazada propia (`cde::LinkedList`). La interfaz de terminal fue migrada del motor
+antiguo `GuayabaConsoleEngine` a **GuayabaTUIEngine v1.4.0-alpha** (obtenido por CMake
+`FetchContent`), conservando intacta la lógica de negocio (`mafiaTree`, `csvReader`, reglas
+de sucesión). Los binarios y objetos compilados ya no se versionan; los datos de prueba
+están en `data/test_data.csv`. Compilar y ejecutar desde la raíz del proyecto:
+
+```bash
+cmake -S . -B build
+cmake --build build
+./build/mafia_system
+```
+
+La interfaz permite ver la línea de sucesión, ver el árbol completo, modificar un miembro
+(disparando la sucesión automática cuando corresponde) y guardar los cambios al CSV.

@@ -2,10 +2,17 @@
 #define SCENES_HPP
 
 #include "../csvReader/csvReader.hpp"
-#include "../external/GuayabaEngine/GuayabaConsoleEngine.hpp"
 #include "../mafiaFamily/mafiaTree.hpp"
+
+#include <guayaba/Guayaba.hpp>
+
+#include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <vector>
+
+using namespace guayaba;
 
 // Shared application state accessible by all scenes
 struct AppState {
@@ -15,329 +22,563 @@ struct AppState {
 };
 
 // Forward declarations of scene-builder functions
-std::shared_ptr<Node> createMainMenu(AppState &state);
-std::shared_ptr<Node> createSuccessionScene(AppState &state);
-std::shared_ptr<Node> createTreeViewScene(AppState &state);
-std::shared_ptr<Node> createModifyScene(AppState &state);
+inline std::unique_ptr<Node> createMainMenu(AppState &state);
+inline std::unique_ptr<Node> createSuccessionScene(AppState &state);
+inline std::unique_ptr<Node> createTreeViewScene(AppState &state);
+inline std::unique_ptr<Node> createModifyScene(AppState &state);
 
-// Helper: render a centered title banner
-inline std::shared_ptr<NodePCT> makeBanner(const std::string &title) {
-  // Frame: 78 chars wide
-  std::string border(78, '=');
-  int pad = (76 - (int)title.size()) / 2;
-  std::string middle = "|" + std::string(pad, ' ') + title +
-                       std::string(76 - pad - (int)title.size(), ' ') + "|";
-  return std::make_shared<NodePCT>(
-      "Banner", Vec2{1, 1}, "BRIGHT_YELLOW", "BLACK",
-      std::vector<std::string>{border, middle, border});
+// ---------------------------------------------------------------------------
+// Small UI helpers built on top of GuayabaTUIEngine
+// ---------------------------------------------------------------------------
+
+// Full-screen black backdrop so the renderer's default white never leaks.
+inline void addBackground(Node &root) {
+  NodeRef<PanelContainer> bg =
+      root.add_child<PanelContainer>("Background", Vec2{0, 0});
+  bg->set_anchor_preset(AnchorPreset::FullRect);
+  bg->get_stylebox().set_background_color("BLACK");
 }
 
-// Scene 1 — Main Menu
-inline std::shared_ptr<Node> createMainMenu(AppState &state) {
-  auto root = std::make_shared<Node>("MainMenu");
+// Banner rendered with NodeTextMatrix so its padding spaces stay exact.
+inline void addBanner(Node &root, const std::string &title) {
+  const int width = 78;
+  const std::string border(width, '=');
+  const int title_width = static_cast<int>(title.size());
+  const int pad = title_width < width - 2 ? (width - 2 - title_width) / 2 : 0;
+  const int right =
+      title_width < width - 2 ? width - 2 - pad - title_width : 0;
+  const std::string middle =
+      "|" + std::string(pad, ' ') + title + std::string(right, ' ') + "|";
 
-  // ── Banner ──────────────────────────────────────────────────────────
-  root->addChild(makeBanner("LA FAMILIA - Sistema de Sucesion"));
+  NodeRef<NodeTextMatrix> banner = root.add_child<NodeTextMatrix>("Banner");
+  banner->set_local_position(Vec2{1, 1});
+  banner->change_text_color("BRIGHT_YELLOW");
+  banner->change_background_color("BLACK");
+  banner->set_text({border, middle, border});
+}
 
-  // ── Status line ─────────────────────────────────────────────────────
-  auto statusLabel = std::make_shared<NodePCT>(
-      "StatusLabel", Vec2{2, 6}, "CYAN", "BLACK",
-      std::vector<std::string>{"Estado: " +
-                               (state.dataLoaded
-                                    ? "Datos cargados desde " + state.csvPath
-                                    : "Sin datos cargados")});
-  root->addChild(statusLabel);
+inline NodeRef<Label> addLabel(Node &parent, const std::string &name, Vec2 pos,
+                               Vec2 size, const std::string &text,
+                               const std::string &color) {
+  NodeRef<Label> label = parent.add_child<Label>(name, pos);
+  label->set_size(size);
+  label->set_text(text);
+  label->set_text_color(color);
+  label->set_background_color("BLACK");
+  label->get_stylebox().set_background_color("BLACK");
+  return label;
+}
 
-  // ── Menu buttons ─────────────────────────────────────────────────────
-  auto btn1 = std::make_shared<NodeButton>(
-      "BtnSuccession", Vec2{5, 10}, "BLACK", "BRIGHT_GREEN",
-      std::vector<std::string>{"  [1] Ver linea de sucesion          "});
+// Configures all four Button states so hover/press never loses the box.
+inline void styleButton(Button *button, const std::string &normal,
+                        const std::string &hover = "WHITE",
+                        const std::string &pressed = "BRIGHT_WHITE",
+                        const std::string &textColor = "BLACK") {
+  button->get_stylebox(ButtonState::Normal).set_background_color(normal);
+  button->get_stylebox(ButtonState::Normal).set_content_margin(0, 0, 0, 0);
+  button->get_stylebox(ButtonState::Hover).set_background_color(hover);
+  button->get_stylebox(ButtonState::Hover).set_content_margin(0, 0, 0, 0);
+  button->get_stylebox(ButtonState::Pressed).set_background_color(pressed);
+  button->get_stylebox(ButtonState::Pressed).set_content_margin(0, 0, 0, 0);
+  button->get_stylebox(ButtonState::Disabled)
+      .set_background_color("BRIGHT_BLACK");
+  button->get_stylebox(ButtonState::Disabled).set_content_margin(0, 0, 0, 0);
+  button->set_text_color(ButtonState::Normal, textColor);
+  button->set_text_color(ButtonState::Hover, textColor);
+  button->set_text_color(ButtonState::Pressed, textColor);
+  button->set_text_color(ButtonState::Disabled, "WHITE");
+}
 
-  auto btn2 = std::make_shared<NodeButton>(
-      "BtnTreeView", Vec2{5, 12}, "BLACK", "BRIGHT_MAGENTA",
-      std::vector<std::string>{"  [2] Ver arbol completo (jerarquia) "});
+inline NodeRef<Button> addButton(Node &parent, const std::string &name,
+                                 Vec2 pos, Vec2 size, const std::string &text,
+                                 const std::string &normal,
+                                 const std::string &hover = "WHITE",
+                                 const std::string &pressed = "BRIGHT_WHITE",
+                                 const std::string &textColor = "BLACK") {
+  NodeRef<Button> button = parent.add_child<Button>(name, pos);
+  button->set_size(size);
+  button->set_text_align(TextAlign::Center);
+  button->set_text(text);
+  styleButton(button.get(), normal, hover, pressed, textColor);
+  return button;
+}
 
-  auto btn3 = std::make_shared<NodeButton>(
-      "BtnModify", Vec2{5, 14}, "BLACK", "BRIGHT_CYAN",
-      std::vector<std::string>{"  [3] Modificar miembro de la familia"});
+inline void styleToggle(Button *button, bool active,
+                        const std::string &activeColor) {
+  const std::string normal = active ? activeColor : "BRIGHT_WHITE";
+  const std::string hover = active ? activeColor : "WHITE";
+  styleButton(button, normal, hover, "BRIGHT_YELLOW", "BLACK");
+}
 
-  auto btn4 = std::make_shared<NodeButton>(
-      "BtnSave", Vec2{5, 16}, "BLACK", "BRIGHT_YELLOW",
-      std::vector<std::string>{"  [4] Guardar cambios al CSV         "});
+inline NodeRef<LineEdit> addLineEdit(Node &parent, const std::string &name,
+                                     Vec2 pos, Vec2 size,
+                                     const std::string &placeholder,
+                                     int maxLength = 0) {
+  NodeRef<LineEdit> edit = parent.add_child<LineEdit>(name, pos);
+  edit->set_size(size);
+  edit->set_placeholder(placeholder);
+  if (maxLength > 0) edit->set_max_length(maxLength);
+  edit->get_stylebox().set_background_color("BRIGHT_BLACK");
+  edit->get_stylebox().set_content_margin(0, 0, 0, 0);
+  edit->set_text_color("BRIGHT_WHITE");
+  edit->set_placeholder_color("WHITE");
+  edit->set_background_color("BRIGHT_BLACK");
+  return edit;
+}
 
-  auto btn5 = std::make_shared<NodeButton>(
-      "BtnExit", Vec2{5, 18}, "BLACK", "BRIGHT_RED",
-      std::vector<std::string>{"  [5] Salir                          "});
+inline NodeRef<ListView> addListView(Node &parent, const std::string &name,
+                                     Vec2 pos, Vec2 size) {
+  NodeRef<ListView> list = parent.add_child<ListView>(name, pos);
+  list->set_size(size);
+  list->get_stylebox().set_background_color("BLACK");
+  list->get_stylebox().set_content_margin(0, 0, 0, 0);
+  list->set_text_color("BRIGHT_WHITE");
+  list->set_selection_background_color("BRIGHT_BLACK");
+  list->set_selection_text_color("BRIGHT_YELLOW");
+  return list;
+}
 
-  // ── Button actions ───────────────────────────────────────────────────
-  btn1->setOnClick([&state]() {
-    SceneManager::getInstance().changeScene(createSuccessionScene(state));
-  });
+// Focuses the field when its scene enters the tree.
+class FocusOnEnter : public Script<LineEdit> {
+public:
+  void on_enter_tree() override {
+    if (node) node->grab_focus();
+  }
+};
 
-  btn2->setOnClick([&state]() {
-    if (!state.dataLoaded) return;
-    SceneManager::getInstance().changeScene(createTreeViewScene(state));
-  });
+// Tab / Shift+Tab moves focus; LineEdit and ListView decline the key so it
+// reaches the scene script through the unhandled-input pass.
+inline bool handleFocusShortcut(const InputEvent &event) {
+  if (event.type == InputEvent::Type::KEY && event.pressed &&
+      event.key == Key::TAB) {
+    if (event.shift)
+      FocusManager::get_instance().focus_prev();
+    else
+      FocusManager::get_instance().focus_next();
+    return true;
+  }
+  return false;
+}
 
-  btn3->setOnClick([&state]() {
-    if (!state.dataLoaded)
+inline void saveToCsv(AppState &state, const NodeRef<Label> &statusLabel) {
+  if (!state.dataLoaded) return;
+  cde::LinkedList<FamilyMember> list;
+  state.tree.toList(list);
+  CSVReader::save(state.csvPath, list);
+  if (statusLabel) {
+    statusLabel->set_text("Estado: Cambios guardados en " + state.csvPath);
+    statusLabel->set_text_color("BRIGHT_GREEN");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Scene scripts (keyboard shortcuts)
+// ---------------------------------------------------------------------------
+
+class MainMenuScript : public Script<Node> {
+public:
+  MainMenuScript(AppState &appState, NodeRef<Label> status)
+      : state(appState), statusLabel(status) {}
+
+  void on_unhandled_input(const InputEvent &event) override {
+    if (handleFocusShortcut(event)) return;
+    if (event.type != InputEvent::Type::KEY || !event.pressed || event.ctrl ||
+        event.alt)
       return;
-    SceneManager::getInstance().changeScene(createModifyScene(state));
-  });
 
-  btn4->setOnClick([&state, statusLabel]() {
-    if (!state.dataLoaded)
-      return;
-    cde::LinkedList<FamilyMember> list;
-    state.tree.toList(list);
-    CSVReader::save(state.csvPath, list);
-    statusLabel->set_text({"Estado: Cambios guardados en " + state.csvPath});
-    statusLabel->changeTextColor("BRIGHT_GREEN");
-  });
-
-  btn5->setOnClick([]() { SceneManager::getInstance().stopRunning(); });
-
-  root->addChild(btn1);
-  root->addChild(btn2);
-  root->addChild(btn3);
-  root->addChild(btn4);
-  root->addChild(btn5);
-
-  // ── Keyboard shortcut handling via process function ───────────────────
-  root->setProcessFunction([&state, statusLabel](double) {
-    if (Input::lastChar == '1') {
-      SceneManager::getInstance().changeScene(createSuccessionScene(state));
-    } else if (Input::lastChar == '2') {
+    switch (event.text) {
+    case '1':
+      SceneManager::get_instance().change_scene(createSuccessionScene(state));
+      break;
+    case '2':
       if (state.dataLoaded)
-        SceneManager::getInstance().changeScene(createTreeViewScene(state));
-    } else if (Input::lastChar == '3') {
+        SceneManager::get_instance().change_scene(createTreeViewScene(state));
+      break;
+    case '3':
       if (state.dataLoaded)
-        SceneManager::getInstance().changeScene(createModifyScene(state));
-    } else if (Input::lastChar == '4') {
-      if (state.dataLoaded) {
-        cde::LinkedList<FamilyMember> list;
-        state.tree.toList(list);
-        CSVReader::save(state.csvPath, list);
-        statusLabel->set_text(
-            {"Estado: Cambios guardados en " + state.csvPath});
-        statusLabel->changeTextColor("BRIGHT_GREEN");
-      }
-    } else if (Input::lastChar == '5') {
-      SceneManager::getInstance().stopRunning();
+        SceneManager::get_instance().change_scene(createModifyScene(state));
+      break;
+    case '4':
+      saveToCsv(state, statusLabel);
+      break;
+    case '5':
+      SceneManager::get_instance().stop_running();
+      break;
+    default:
+      break;
     }
+  }
+
+private:
+  AppState &state;
+  NodeRef<Label> statusLabel;
+};
+
+class BackShortcut : public Script<Node> {
+public:
+  explicit BackShortcut(AppState &appState) : state(appState) {}
+
+  void on_unhandled_input(const InputEvent &event) override {
+    if (leaving) return;
+    if (handleFocusShortcut(event)) return;
+    if (event.type != InputEvent::Type::KEY || !event.pressed) return;
+
+    if (event.key == Key::ESCAPE || event.text == 'm' || event.text == 'M') {
+      leaving = true;
+      SceneManager::get_instance().change_scene(createMainMenu(state));
+    }
+  }
+
+private:
+  AppState &state;
+  bool leaving = false;
+};
+
+// ---------------------------------------------------------------------------
+// Scene 1 - Main Menu
+// ---------------------------------------------------------------------------
+
+inline std::unique_ptr<Node> createMainMenu(AppState &state) {
+  auto root = std::make_unique<Node>("MainMenu");
+  addBackground(*root);
+  addBanner(*root, "LA FAMILIA - Sistema de Sucesion");
+
+  const std::string statusText =
+      state.dataLoaded ? "Estado: Datos cargados desde " + state.csvPath
+                       : "Estado: Sin datos cargados";
+  NodeRef<Label> statusLabel =
+      addLabel(*root, "StatusLabel", Vec2{2, 5}, Vec2{76, 1}, statusText, "CYAN");
+
+  NodeRef<Button> btnSuccession =
+      addButton(*root, "BtnSuccession", Vec2{5, 8}, Vec2{44, 1},
+                "[1] Ver linea de sucesion", "BRIGHT_GREEN");
+  NodeRef<Button> btnTreeView =
+      addButton(*root, "BtnTreeView", Vec2{5, 10}, Vec2{44, 1},
+                "[2] Ver arbol completo (jerarquia)", "BRIGHT_MAGENTA");
+  NodeRef<Button> btnModify =
+      addButton(*root, "BtnModify", Vec2{5, 12}, Vec2{44, 1},
+                "[3] Modificar miembro de la familia", "BRIGHT_CYAN");
+  NodeRef<Button> btnSave =
+      addButton(*root, "BtnSave", Vec2{5, 14}, Vec2{44, 1},
+                "[4] Guardar cambios al CSV", "BRIGHT_YELLOW");
+  NodeRef<Button> btnExit =
+      addButton(*root, "BtnExit", Vec2{5, 16}, Vec2{44, 1}, "[5] Salir",
+                "BRIGHT_RED");
+
+  btnSuccession->connect_signal("clicked", [&state]() {
+    SceneManager::get_instance().change_scene(createSuccessionScene(state));
   });
+  btnTreeView->connect_signal("clicked", [&state]() {
+    if (!state.dataLoaded) return;
+    SceneManager::get_instance().change_scene(createTreeViewScene(state));
+  });
+  btnModify->connect_signal("clicked", [&state]() {
+    if (!state.dataLoaded) return;
+    SceneManager::get_instance().change_scene(createModifyScene(state));
+  });
+  btnSave->connect_signal("clicked",
+                          [&state, statusLabel]() {
+                            saveToCsv(state, statusLabel);
+                          });
+  btnExit->connect_signal("clicked",
+                          []() { SceneManager::get_instance().stop_running(); });
 
-  auto hint = std::make_shared<NodePCT>(
-      "Hint", Vec2{2, 57}, "WHITE", "BLACK",
-      std::vector<std::string>{
-          "Usa click del raton o los botones numerados [1-5] para navegar."});
-  root->addChild(hint);
+  addLabel(*root, "Hint", Vec2{2, 19}, Vec2{76, 1},
+           "Usa el raton, Tab + Enter o las teclas [1-5] para navegar.",
+           "WHITE");
 
+  root->attach_script<MainMenuScript>(state, statusLabel);
   return root;
 }
 
-// Scene 2 — Succession Line
-inline std::shared_ptr<Node> createSuccessionScene(AppState &state) {
-  auto root = std::make_shared<Node>("SuccessionScene");
+// ---------------------------------------------------------------------------
+// Scene 2 - Succession Line
+// ---------------------------------------------------------------------------
 
-  root->addChild(makeBanner("Linea de Sucesion Actual"));
+inline std::unique_ptr<Node> createSuccessionScene(AppState &state) {
+  auto root = std::make_unique<Node>("SuccessionScene");
+  addBackground(*root);
+  addBanner(*root, "Linea de Sucesion Actual");
+
+  NodeRef<Button> btnBack =
+      addButton(*root, "BtnBack", Vec2{56, 4}, Vec2{22, 1},
+                "[M] Volver al menu", "BRIGHT_RED");
+  btnBack->connect_signal("clicked", [&state]() {
+    SceneManager::get_instance().change_scene(createMainMenu(state));
+  });
 
   if (!state.dataLoaded) {
-    root->addChild(std::make_shared<NodePCT>(
-        "NoData", Vec2{2, 6}, "BRIGHT_RED", "BLACK",
-        std::vector<std::string>{"  No hay datos cargados."}));
+    addLabel(*root, "NoData", Vec2{2, 6}, Vec2{76, 1},
+             "No hay datos cargados.", "BRIGHT_RED");
   } else {
     cde::LinkedList<FamilyMember> succession;
     state.tree.getSuccessionLine(succession);
 
-    int yPos = 6;
+    std::vector<std::string> rows;
+    std::vector<uint16_t> rowColors;
+    const uint16_t yellow = Color::from_name("BRIGHT_YELLOW");
+    const uint16_t white = Color::from_name("BRIGHT_WHITE");
+    const uint16_t red = Color::from_name("BRIGHT_RED");
+    const uint16_t plain = Color::from_name("WHITE");
+
+    auto pad = [](const std::string &s, int w) {
+      return s.size() >= static_cast<size_t>(w)
+                 ? s.substr(0, w)
+                 : s + std::string(w - s.size(), ' ');
+    };
+    auto ipad = [&pad](int n, int w) {
+      std::stringstream ss;
+      ss << n;
+      return pad(ss.str(), w);
+    };
+
+    rows.push_back(
+        "  # | ID  | Nombre              | Apellido            | Gen | Edad | Jefe");
+    rowColors.push_back(white);
+    rows.push_back(std::string(74, '-'));
+    rowColors.push_back(plain);
+
     int rank = 1;
-
-    // Header row
-    root->addChild(std::make_shared<NodePCT>(
-        "Header", Vec2{2, yPos}, "BRIGHT_WHITE", "BLACK",
-        std::vector<std::string>{"  # | ID  | Nombre              | Apellido   "
-                                 "         | Genero | Edad | Jefe"}));
-    yPos++;
-    root->addChild(std::make_shared<NodePCT>(
-        "Sep", Vec2{2, yPos}, "WHITE", "BLACK",
-        std::vector<std::string>{std::string(76, '-')}));
-    yPos++;
-
     int sz = succession.get_size();
-    for (int i = 0; i < sz && yPos < 54; ++i) {
+    for (int i = 0; i < sz; ++i) {
       FamilyMember m = succession.get(i);
-
-      // Build a formatted row
-      auto pad = [](const std::string &s, int w) {
-        return s.size() >= (size_t)w ? s.substr(0, w)
-                                     : s + std::string(w - s.size(), ' ');
-      };
-      auto ipad = [&pad](int n, int w) {
-        std::stringstream ss;
-        ss << n;
-        return pad(ss.str(), w);
-      };
-
       std::string row = "  " + ipad(rank, 2) + "| " + ipad(m.id, 3) + " | " +
                         pad(m.name, 19) + " | " + pad(m.last_name, 19) + " | " +
-                        std::string(1, m.gender) + "      | " + ipad(m.age, 4) +
+                        std::string(1, m.gender) + "   | " + ipad(m.age, 4) +
                         " | " + (m.is_boss ? "SI" : "  ");
-
-      std::string color = m.is_boss ? "BRIGHT_YELLOW" : "BRIGHT_WHITE";
-      root->addChild(std::make_shared<NodePCT>("Row" + std::to_string(rank),
-                                               Vec2{2, yPos}, color, "BLACK",
-                                               std::vector<std::string>{row}));
-
+      rows.push_back(row);
+      rowColors.push_back(m.is_boss ? yellow : white);
       ++rank;
-      ++yPos;
     }
 
     if (sz == 0) {
-      root->addChild(std::make_shared<NodePCT>(
-          "Empty", Vec2{2, yPos}, "BRIGHT_RED", "BLACK",
-          std::vector<std::string>{"  No hay miembros vivos y libres."}));
+      rows.push_back("  No hay miembros vivos y libres.");
+      rowColors.push_back(red);
+    }
+
+    NodeRef<ListView> list =
+        addListView(*root, "SuccessionList", Vec2{2, 6}, Vec2{76, 13});
+    list->set_items(rows);
+    for (int i = 0; i < static_cast<int>(rowColors.size()); ++i) {
+      list->set_item_color(i, rowColors[i]);
     }
   }
 
-  auto btnBack = std::make_shared<NodeButton>(
-      "BtnBack", Vec2{60, 4}, "BLACK", "BRIGHT_RED",
-      std::vector<std::string>{"  [M] Volver al menu  "});
-  btnBack->setOnClick([&state]() {
-    SceneManager::getInstance().changeScene(createMainMenu(state));
-  });
-  root->addChild(btnBack);
+  addLabel(*root, "Hint", Vec2{2, 19}, Vec2{76, 1},
+           "Rueda del raton o flechas (con la lista enfocada) para desplazarse.",
+           "WHITE");
 
-  // ── Back shortcut ───────────────────────────────────────────────────────
-  root->setProcessFunction([&state](double) {
-    if (Input::lastChar == 'm' || Input::lastChar == 'M') {
-      SceneManager::getInstance().changeScene(createMainMenu(state));
-    }
-  });
-
+  root->attach_script<BackShortcut>(state);
   return root;
 }
 
-// Scene 2.5 — Indented Tree View
-inline std::shared_ptr<Node> createTreeViewScene(AppState &state) {
-  auto root = std::make_shared<Node>("TreeViewScene");
+// ---------------------------------------------------------------------------
+// Scene 2.5 - Indented Tree View
+// ---------------------------------------------------------------------------
 
-  root->addChild(makeBanner("Jerarquia Familiar Completa"));
+inline std::unique_ptr<Node> createTreeViewScene(AppState &state) {
+  auto root = std::make_unique<Node>("TreeViewScene");
+  addBackground(*root);
+  addBanner(*root, "Jerarquia Familiar Completa");
+
+  NodeRef<Button> btnBack =
+      addButton(*root, "BtnBack", Vec2{56, 4}, Vec2{22, 1},
+                "[M] Volver al menu", "BRIGHT_RED");
+  btnBack->connect_signal("clicked", [&state]() {
+    SceneManager::get_instance().change_scene(createMainMenu(state));
+  });
 
   if (!state.dataLoaded) {
-    root->addChild(std::make_shared<NodePCT>(
-        "NoData", Vec2{2, 6}, "BRIGHT_RED", "BLACK",
-        std::vector<std::string>{"  No hay datos cargados."}));
+    addLabel(*root, "NoData", Vec2{2, 6}, Vec2{76, 1},
+             "No hay datos cargados.", "BRIGHT_RED");
   } else {
     cde::LinkedList<std::string> indentedTree;
     state.tree.toIndentedList(indentedTree);
 
-    int yPos = 6;
-    int sz = indentedTree.get_size();
-    for (int i = 0; i < sz && yPos < 54; ++i) {
-      std::string line = indentedTree.get(i);
-      
-      std::string color = "BRIGHT_WHITE";
-      if (line.find("[BOSS]") != std::string::npos) color = "BRIGHT_YELLOW";
-      else if (line.find("[MUERTO]") != std::string::npos) color = "BRIGHT_RED";
-      else if (line.find("[CARCEL]") != std::string::npos) color = "RED";
+    std::vector<std::string> rows;
+    std::vector<uint16_t> rowColors;
+    const uint16_t yellow = Color::from_name("BRIGHT_YELLOW");
+    const uint16_t brightRed = Color::from_name("BRIGHT_RED");
+    const uint16_t red = Color::from_name("RED");
+    const uint16_t white = Color::from_name("BRIGHT_WHITE");
 
-      root->addChild(std::make_shared<NodePCT>("TreeRow" + std::to_string(i),
-                                               Vec2{2, yPos}, color, "BLACK",
-                                               std::vector<std::string>{line}));
-      ++yPos;
+    int sz = indentedTree.get_size();
+    for (int i = 0; i < sz; ++i) {
+      std::string line = indentedTree.get(i);
+      uint16_t color = white;
+      if (line.find("[BOSS]") != std::string::npos)
+        color = yellow;
+      else if (line.find("[MUERTO]") != std::string::npos)
+        color = brightRed;
+      else if (line.find("[CARCEL]") != std::string::npos)
+        color = red;
+      rows.push_back(line);
+      rowColors.push_back(color);
     }
 
     if (sz == 0) {
-      root->addChild(std::make_shared<NodePCT>(
-          "Empty", Vec2{2, yPos}, "BRIGHT_RED", "BLACK",
-          std::vector<std::string>{"  El arbol esta vacio."}));
+      rows.push_back("  El arbol esta vacio.");
+      rowColors.push_back(brightRed);
+    }
+
+    NodeRef<ListView> list =
+        addListView(*root, "TreeList", Vec2{2, 6}, Vec2{76, 13});
+    list->set_items(rows);
+    for (int i = 0; i < static_cast<int>(rowColors.size()); ++i) {
+      list->set_item_color(i, rowColors[i]);
     }
   }
 
-  auto btnBack = std::make_shared<NodeButton>(
-      "BtnBack", Vec2{60, 4}, "BLACK", "BRIGHT_RED",
-      std::vector<std::string>{"  [M] Volver al menu  "});
-  btnBack->setOnClick([&state]() {
-    SceneManager::getInstance().changeScene(createMainMenu(state));
-  });
-  root->addChild(btnBack);
+  addLabel(*root, "Hint", Vec2{2, 19}, Vec2{76, 1},
+           "Rueda del raton o flechas (con la lista enfocada) para desplazarse.",
+           "WHITE");
 
-  // ── Back shortcut ───────────────────────────────────────────────────────
-  root->setProcessFunction([&state](double) {
-    if (Input::lastChar == 'm' || Input::lastChar == 'M') {
-      SceneManager::getInstance().changeScene(createMainMenu(state));
-    }
-  });
-
+  root->attach_script<BackShortcut>(state);
   return root;
 }
 
-// Scene 3 — Modify Member
-inline std::shared_ptr<Node> createModifyScene(AppState &state) {
-  auto root = std::make_shared<Node>("ModifyScene");
+// ---------------------------------------------------------------------------
+// Scene 3 - Modify Member
+// ---------------------------------------------------------------------------
 
-  root->addChild(makeBanner("Modificar Miembro de la Familia"));
+inline std::unique_ptr<Node> createModifyScene(AppState &state) {
+  auto root = std::make_unique<Node>("ModifyScene");
+  addBackground(*root);
+  addBanner(*root, "Modificar Miembro de la Familia");
 
-  // State to track if we've found the member and built the UI
+  NodeRef<Button> btnBack =
+      addButton(*root, "BtnBack", Vec2{56, 4}, Vec2{22, 1},
+                "[M] Volver al menu", "BRIGHT_RED");
+  btnBack->connect_signal("clicked", [&state]() {
+    SceneManager::get_instance().change_scene(createMainMenu(state));
+  });
+
+  NodeRef<Label> prompt =
+      addLabel(*root, "Prompt", Vec2{2, 5}, Vec2{38, 1},
+               "Ingresa el ID del miembro a modificar:", "BRIGHT_WHITE");
+  NodeRef<LineEdit> idEdit =
+      addLineEdit(*root, "IdEdit", Vec2{41, 5}, Vec2{10, 1}, "ID", 8);
+  NodeRef<Button> btnSearch =
+      addButton(*root, "BtnSearch", Vec2{53, 5}, Vec2{10, 1}, "Buscar",
+                "BRIGHT_CYAN");
+  idEdit->attach_script<FocusOnEnter>();
+
+  NodeRef<Label> statusLabel =
+      addLabel(*root, "StatusLabel", Vec2{2, 7}, Vec2{76, 1},
+               "Status: Esperando ID...", "BRIGHT_YELLOW");
+
   struct ModState {
     int memberId = -1;
-    bool found = false;
-    
-    int framesWait = 0;
-
-    // Temp values for edits
     std::string name;
     std::string lastName;
-    char gender;
-    int age;
-    bool isDead;
-    bool inJail;
+    char gender = 'H';
+    int age = 0;
+    bool isDead = false;
+    bool inJail = false;
   };
   auto mS = std::make_shared<ModState>();
 
-  auto prompt = std::make_shared<NodePCT>(
-      "Prompt", Vec2{2, 6}, "BRIGHT_WHITE", "BLACK",
-      std::vector<std::string>{"  Ingresa el ID del miembro a modificar:"});
-  root->addChild(prompt);
+  // Hidden editing panel, shown once a member ID is found.
+  NodeRef<Node> editor = root->add_child<Node>("Editor");
+  editor->set_visible(false);
+  Node &ed = *editor.get();
 
-  auto debugLabel = std::make_shared<NodePCT>(
-      "DebugLabel", Vec2{2, 7}, "BRIGHT_YELLOW", "BLACK",
-      std::vector<std::string>{"Status: Esperando ID..."});
-  root->addChild(debugLabel);
+  addLabel(ed, "NameLabel", Vec2{2, 9}, Vec2{11, 1}, "Nombre:", "BRIGHT_WHITE");
+  NodeRef<LineEdit> nameEdit =
+      addLineEdit(ed, "NameEdit", Vec2{14, 9}, Vec2{34, 1}, "Nombre", 40);
 
-  auto btnBack = std::make_shared<NodeButton>(
-      "BtnBack", Vec2{60, 4}, "BLACK", "BRIGHT_RED",
-      std::vector<std::string>{"  [M] Volver al menu  "});
-  btnBack->setOnClick([&state]() {
-    SceneManager::getInstance().changeScene(createMainMenu(state));
+  addLabel(ed, "LastNameLabel", Vec2{2, 11}, Vec2{11, 1}, "Apellido:",
+           "BRIGHT_WHITE");
+  NodeRef<LineEdit> lastEdit =
+      addLineEdit(ed, "LastNameEdit", Vec2{14, 11}, Vec2{34, 1}, "Apellido", 40);
+
+  addLabel(ed, "GenderLabel", Vec2{2, 13}, Vec2{11, 1}, "Genero:",
+           "BRIGHT_WHITE");
+  NodeRef<Button> btnH =
+      addButton(ed, "btnH", Vec2{14, 13}, Vec2{16, 1}, "[ Hombre (H) ]",
+                "BRIGHT_WHITE");
+  NodeRef<Button> btnM =
+      addButton(ed, "btnM", Vec2{32, 13}, Vec2{16, 1}, "[ Mujer (M) ]",
+                "BRIGHT_WHITE");
+
+  addLabel(ed, "AgeLabel", Vec2{2, 15}, Vec2{11, 1}, "Edad:", "BRIGHT_WHITE");
+  NodeRef<LineEdit> ageEdit =
+      addLineEdit(ed, "AgeEdit", Vec2{14, 15}, Vec2{10, 1}, "Edad", 3);
+
+  addLabel(ed, "DeadLabel", Vec2{2, 17}, Vec2{11, 1}, "Muerto?",
+           "BRIGHT_WHITE");
+  NodeRef<Button> btnDeadSi = addButton(ed, "btnDeadSi", Vec2{14, 17},
+                                        Vec2{6, 1}, "SI", "BRIGHT_WHITE");
+  NodeRef<Button> btnDeadNo = addButton(ed, "btnDeadNo", Vec2{22, 17},
+                                        Vec2{6, 1}, "NO", "BRIGHT_WHITE");
+
+  addLabel(ed, "JailLabel", Vec2{2, 19}, Vec2{11, 1}, "Carcel?",
+           "BRIGHT_WHITE");
+  NodeRef<Button> btnJailSi = addButton(ed, "btnJailSi", Vec2{14, 19},
+                                        Vec2{6, 1}, "SI", "BRIGHT_WHITE");
+  NodeRef<Button> btnJailNo = addButton(ed, "btnJailNo", Vec2{22, 19},
+                                        Vec2{6, 1}, "NO", "BRIGHT_WHITE");
+
+  auto updateG = [mS, btnH, btnM]() {
+    styleToggle(btnH.get(), mS->gender == 'H', "BRIGHT_GREEN");
+    styleToggle(btnM.get(), mS->gender == 'M', "BRIGHT_GREEN");
+  };
+  auto updateD = [mS, btnDeadSi, btnDeadNo]() {
+    styleToggle(btnDeadSi.get(), mS->isDead, "BRIGHT_RED");
+    styleToggle(btnDeadNo.get(), !mS->isDead, "BRIGHT_GREEN");
+  };
+  auto updateJ = [mS, btnJailSi, btnJailNo]() {
+    styleToggle(btnJailSi.get(), mS->inJail, "BRIGHT_RED");
+    styleToggle(btnJailNo.get(), !mS->inJail, "BRIGHT_GREEN");
+  };
+
+  btnH->connect_signal("clicked", [mS, updateG]() {
+    mS->gender = 'H';
+    updateG();
   });
-  root->addChild(btnBack);
+  btnM->connect_signal("clicked", [mS, updateG]() {
+    mS->gender = 'M';
+    updateG();
+  });
+  btnDeadSi->connect_signal("clicked", [mS, updateD]() {
+    mS->isDead = true;
+    updateD();
+  });
+  btnDeadNo->connect_signal("clicked", [mS, updateD]() {
+    mS->isDead = false;
+    updateD();
+  });
+  btnJailSi->connect_signal("clicked", [mS, updateJ]() {
+    mS->inJail = true;
+    updateJ();
+  });
+  btnJailNo->connect_signal("clicked", [mS, updateJ]() {
+    mS->inJail = false;
+    updateJ();
+  });
 
-  auto logicNode = std::make_shared<Node>("ModifyLogic");
-  
-  logicNode->setProcessFunction([&state, mS, root, debugLabel, prompt](double) {
-    if (mS->found) return;
+  auto doLookup = [&state, mS, idEdit, statusLabel, prompt, editor, nameEdit,
+                   lastEdit, ageEdit, updateG, updateD, updateJ]() {
+    const std::string idText = idEdit->get_text();
+    int id = -1;
+    try {
+      std::size_t parsed = 0;
+      id = std::stoi(idText, &parsed);
+      if (parsed != idText.size() || id < 0) id = -1;
+    } catch (...) {
+      id = -1;
+    }
 
-    // Wait 2 frames to ensure the banner and prompt are rendered
-    if (mS->framesWait < 2) { mS->framesWait++; return; }
-
-    // Sequential blocking input for ID Search (remains text)
-    std::string idStr = Input::getLineInput({44, 6});
-    if (idStr.empty()) return;
-
-    try { mS->memberId = std::stoi(idStr); } catch(...) { mS->memberId = -1; }
-
-    FamilyMember* member = state.tree.findMemberById(mS->memberId);
+    FamilyMember *member =
+        id >= 0 ? state.tree.findMemberById(id) : nullptr;
     if (!member) {
-      debugLabel->set_text({"Status: ERROR - ID " + std::to_string(mS->memberId) + " no encontrado!"});
-      debugLabel->changeTextColor("BRIGHT_RED");
-      mS->framesWait = 0; 
+      statusLabel->set_text("Status: ERROR - ID " + std::to_string(id) +
+                            " no encontrado!");
+      statusLabel->set_text_color("BRIGHT_RED");
       return;
     }
 
-    // Found! Transition to interactive UI
-    mS->found = true;
+    mS->memberId = id;
     mS->name = member->name;
     mS->lastName = member->last_name;
     mS->gender = member->gender;
@@ -345,132 +586,70 @@ inline std::shared_ptr<Node> createModifyScene(AppState &state) {
     mS->isDead = member->is_dead;
     mS->inJail = member->in_jail;
 
-    prompt->set_text({"  Editando Miembro (ID: " + std::to_string(mS->memberId) + "): " + mS->name + " " + mS->lastName});
-    prompt->changeTextColor("BRIGHT_GREEN");
-    debugLabel->set_text({"Status: Miembro encontrado. Haz clic en los botones para modificar."});
-    debugLabel->changeTextColor("BRIGHT_CYAN");
+    prompt->set_text("Miembro encontrado. Editando:");
+    prompt->set_text_color("BRIGHT_GREEN");
+    statusLabel->set_text("Status: Editando ID " + std::to_string(id) +
+                          " (" + mS->name + " " + mS->lastName + ").");
+    statusLabel->set_text_color("BRIGHT_CYAN");
 
-    // Clear ID input area visually
-    root->addChild(std::make_shared<NodeBox>("ClearID", Vec2{44, 6}, Vec2{20, 1}, "BLACK"));
-
-    // --- Build editing UI ---
-    int y = 10;
-    auto addLabel = [&](const std::string& txt, int yPos) {
-        root->addChild(std::make_shared<NodePCT>("L_"+txt, Vec2{2, yPos}, "BRIGHT_WHITE", "BLACK", std::vector<std::string>{txt + ":"}));
-    };
-
-    // 1. Name (Text Input)
-    addLabel("Nombre   ", y);
-    auto btnName = std::make_shared<NodeButton>("btnName", Vec2{15, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{" " + mS->name + " "});
-    btnName->setOnClick([mS, btnName, debugLabel]() {
-        debugLabel->set_text({"Status: Escribe el nuevo NOMBRE y pulsa ENTER..."});
-        debugLabel->changeTextColor("BRIGHT_YELLOW");
-        std::string res = Input::getLineInput(btnName->getGlobalPosition() + Vec2{1, 0});
-        if (!res.empty()) { mS->name = res; btnName->set_text({" " + mS->name + " "}); }
-        debugLabel->set_text({"Status: Nombre actualizado localmente."});
-        debugLabel->changeTextColor("BRIGHT_CYAN");
-    });
-    root->addChild(btnName);
-    y += 2;
-
-    // 2. Last Name (Text Input)
-    addLabel("Apellido ", y);
-    auto btnLast = std::make_shared<NodeButton>("btnLast", Vec2{15, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{" " + mS->lastName + " "});
-    btnLast->setOnClick([mS, btnLast, debugLabel]() {
-        debugLabel->set_text({"Status: Escribe el nuevo APELLIDO y pulsa ENTER..."});
-        debugLabel->changeTextColor("BRIGHT_YELLOW");
-        std::string res = Input::getLineInput(btnLast->getGlobalPosition() + Vec2{1, 0});
-        if (!res.empty()) { mS->lastName = res; btnLast->set_text({" " + mS->lastName + " "}); }
-        debugLabel->set_text({"Status: Apellido actualizado localmente."});
-        debugLabel->changeTextColor("BRIGHT_CYAN");
-    });
-    root->addChild(btnLast);
-    y += 2;
-
-    // 3. Gender (Selection Buttons - Fixed value)
-    addLabel("Genero   ", y);
-    auto btnH = std::make_shared<NodeButton>("btnH", Vec2{15, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{" [ Hombre (H) ] "});
-    auto btnM = std::make_shared<NodeButton>("btnM", Vec2{31, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{" [ Mujer (M) ] "});
-    auto updateG = [mS, btnH, btnM]() {
-        btnH->changeBackgroundColor(mS->gender == 'H' ? "BRIGHT_GREEN" : "BRIGHT_WHITE");
-        btnM->changeBackgroundColor(mS->gender == 'M' ? "BRIGHT_GREEN" : "BRIGHT_WHITE");
-    };
-    btnH->setOnClick([mS, updateG]() { mS->gender = 'H'; updateG(); });
-    btnM->setOnClick([mS, updateG]() { mS->gender = 'M'; updateG(); });
-    root->addChild(btnH);
-    root->addChild(btnM);
+    nameEdit->set_text(mS->name);
+    nameEdit->set_caret(nameEdit->get_text().size());
+    lastEdit->set_text(mS->lastName);
+    lastEdit->set_caret(lastEdit->get_text().size());
+    ageEdit->set_text(std::to_string(mS->age));
+    ageEdit->set_caret(ageEdit->get_text().size());
     updateG();
-    y += 2;
-
-    // 4. Age (Text Input)
-    addLabel("Edad     ", y);
-    auto btnAge = std::make_shared<NodeButton>("btnAge", Vec2{15, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{" " + std::to_string(mS->age) + " "});
-    btnAge->setOnClick([mS, btnAge, debugLabel]() {
-        debugLabel->set_text({"Status: Escribe la nueva EDAD y pulsa ENTER..."});
-        debugLabel->changeTextColor("BRIGHT_YELLOW");
-        std::string res = Input::getLineInput(btnAge->getGlobalPosition() + Vec2{1, 0});
-        if (!res.empty()) {
-            try { mS->age = std::stoi(res); btnAge->set_text({" " + std::to_string(mS->age) + " "}); } catch(...) {}
-        }
-        debugLabel->set_text({"Status: Edad actualizada localmente."});
-        debugLabel->changeTextColor("BRIGHT_CYAN");
-    });
-    root->addChild(btnAge);
-    y += 2;
-
-    // 5. Is Dead (Selection Buttons - Fixed value)
-    addLabel("Muerto?  ", y);
-    auto btnDeadSi = std::make_shared<NodeButton>("btnDSi", Vec2{15, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{"   SI   "});
-    auto btnDeadNo = std::make_shared<NodeButton>("btnDNo", Vec2{25, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{"   NO   "});
-    auto updateD = [mS, btnDeadSi, btnDeadNo]() {
-        btnDeadSi->changeBackgroundColor(mS->isDead ? "BRIGHT_RED" : "BRIGHT_WHITE");
-        btnDeadNo->changeBackgroundColor(!mS->isDead ? "BRIGHT_GREEN" : "BRIGHT_WHITE");
-    };
-    btnDeadSi->setOnClick([mS, updateD]() { mS->isDead = true; updateD(); });
-    btnDeadNo->setOnClick([mS, updateD]() { mS->isDead = false; updateD(); });
-    root->addChild(btnDeadSi);
-    root->addChild(btnDeadNo);
     updateD();
-    y += 2;
-
-    // 6. In Jail (Selection Buttons - Fixed value)
-    addLabel("Carcel?  ", y);
-    auto btnJailSi = std::make_shared<NodeButton>("btnJSi", Vec2{15, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{"   SI   "});
-    auto btnJailNo = std::make_shared<NodeButton>("btnJNo", Vec2{25, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{"   NO   "});
-    auto updateJ = [mS, btnJailSi, btnJailNo]() {
-        btnJailSi->changeBackgroundColor(mS->inJail ? "BRIGHT_RED" : "BRIGHT_WHITE");
-        btnJailNo->changeBackgroundColor(!mS->inJail ? "BRIGHT_GREEN" : "BRIGHT_WHITE");
-    };
-    btnJailSi->setOnClick([mS, updateJ]() { mS->inJail = true; updateJ(); });
-    btnJailNo->setOnClick([mS, updateJ]() { mS->inJail = false; updateJ(); });
-    root->addChild(btnJailSi);
-    root->addChild(btnJailNo);
     updateJ();
-    y += 4;
+    editor->set_visible(true);
+    nameEdit->grab_focus();
+  };
 
-    // --- Footer Controls ---
-    auto btnSave = std::make_shared<NodeButton>("btnSave", Vec2{5, y}, "BLACK", "BRIGHT_YELLOW", std::vector<std::string>{"        [ GUARDAR CAMBIOS Y VOLVER ]        "});
-    btnSave->setOnClick([&state, mS]() {
-        state.tree.updateMember(mS->memberId, mS->name, mS->lastName, mS->gender, mS->age, mS->isDead, mS->inJail);
-        SceneManager::getInstance().changeScene(createMainMenu(state));
-    });
-    root->addChild(btnSave);
+  btnSearch->connect_signal("clicked", doLookup);
+  idEdit->connect_signal<std::string>(
+      "text_submitted", [doLookup](std::string) { doLookup(); });
 
-    auto btnCancel = std::make_shared<NodeButton>("btnCancel", Vec2{50, y}, "BLACK", "BRIGHT_WHITE", std::vector<std::string>{"   [ CANCELAR ]   "});
-    btnCancel->setOnClick([&state]() {
-        SceneManager::getInstance().changeScene(createMainMenu(state));
-    });
-    root->addChild(btnCancel);
-  });
-  root->addChild(logicNode);
-
-  // Main menu shortcut
-  root->setProcessFunction([&state](double) {
-    if (Input::lastChar == 'm' || Input::lastChar == 'M') {
-      SceneManager::getInstance().changeScene(createMainMenu(state));
+  auto doSave = [&state, mS, nameEdit, lastEdit, ageEdit, statusLabel]() {
+    const std::string newName = nameEdit->get_text();
+    const std::string newLast = lastEdit->get_text();
+    if (newName.empty() || newLast.empty()) {
+      statusLabel->set_text(
+          "Status: ERROR - Nombre y apellido no pueden estar vacios.");
+      statusLabel->set_text_color("BRIGHT_RED");
+      return;
     }
+
+    int newAge = 0;
+    try {
+      const std::string rawAge = ageEdit->get_text();
+      std::size_t parsed = 0;
+      newAge = std::stoi(rawAge, &parsed);
+      if (parsed != rawAge.size() || newAge < 0)
+        throw std::invalid_argument("age");
+    } catch (...) {
+      statusLabel->set_text("Status: ERROR - Edad invalida.");
+      statusLabel->set_text_color("BRIGHT_RED");
+      return;
+    }
+
+    state.tree.updateMember(mS->memberId, newName, newLast, mS->gender,
+                            newAge, mS->isDead, mS->inJail);
+    SceneManager::get_instance().change_scene(createMainMenu(state));
+  };
+
+  NodeRef<Button> btnSave =
+      addButton(ed, "btnSave", Vec2{2, 21}, Vec2{32, 1},
+                "[ GUARDAR CAMBIOS Y VOLVER ]", "BRIGHT_YELLOW");
+  btnSave->connect_signal("clicked", doSave);
+
+  NodeRef<Button> btnCancel =
+      addButton(ed, "btnCancel", Vec2{36, 21}, Vec2{14, 1}, "[ CANCELAR ]",
+                "BRIGHT_WHITE");
+  btnCancel->connect_signal("clicked", [&state]() {
+    SceneManager::get_instance().change_scene(createMainMenu(state));
   });
 
+  root->attach_script<BackShortcut>(state);
   return root;
 }
 

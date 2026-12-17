@@ -1,18 +1,20 @@
 @echo off
-set "CC=g++"
-set "CFLAGS=-std=c++17 -Wall -Wextra -Isrc -Isrc/external"
-set "SRCS=src/main.cpp src/csvReader/csvReader.cpp src/mafiaFamily/mafiaTree.cpp"
-set "OUT_DIR=bin"
-set "TARGET=%OUT_DIR%\mafia_system.exe"
+setlocal
+set "BUILD_DIR=build"
 
-if not exist "%OUT_DIR%" mkdir "%OUT_DIR%"
-
-echo Compiling project...
-%CC% %CFLAGS% %SRCS% -o %TARGET%
-
-if %ERRORLEVEL% equ 0 (
-    echo Build successful! Executable is at %TARGET%
-) else (
-    echo Build failed with error code %ERRORLEVEL%
-    pause
+echo Configuring with CMake...
+cmake -S . -B "%BUILD_DIR%"
+if errorlevel 1 (
+    echo Configure failed.
+    exit /b 1
 )
+
+echo Building...
+cmake --build "%BUILD_DIR%" --config Release
+if errorlevel 1 (
+    echo Build failed.
+    exit /b 1
+)
+
+echo Build successful! Executable is in "%BUILD_DIR%"\Release\mafia_system.exe (or "%BUILD_DIR%"\mafia_system.exe with MinGW/Ninja).
+endlocal

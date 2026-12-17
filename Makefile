@@ -1,40 +1,19 @@
-# Compiler and flags
-CXX = g++
-CXXFLAGS = -std=c++17 -Wall -Wextra -Isrc -Isrc/external
+# Thin wrapper around CMake (GuayabaTUIEngine is fetched/configured by CMake).
+CMAKE ?= cmake
+BUILD_DIR ?= build
 
-# Project structure
-SRC_DIR = src
-BIN_DIR = bin
-TARGET = $(BIN_DIR)/mafia_system
+.PHONY: all configure build run clean
 
-# Source files
-SOURCES = $(SRC_DIR)/main.cpp \
-          $(SRC_DIR)/csvReader/csvReader.cpp \
-          $(SRC_DIR)/mafiaFamily/mafiaTree.cpp
+all: build
 
-# Object files
-OBJECTS = $(SOURCES:.cpp=.o)
+configure:
+	$(CMAKE) -S . -B $(BUILD_DIR)
 
-# Default target
-all: $(TARGET)
+build: configure
+	$(CMAKE) --build $(BUILD_DIR)
 
-# Link the executable
-$(TARGET): $(OBJECTS)
-	@mkdir -p $(BIN_DIR)
-	$(CXX) $(CXXFLAGS) $(OBJECTS) -o $(TARGET)
-	@echo "Build successful! Executable is at $(TARGET)"
+run: build
+	./$(BUILD_DIR)/mafia_system
 
-# Compile source files to object files
-%.o: %.cpp
-	$(CXX) $(CXXFLAGS) -c $< -o $@
-
-# Clean build artifacts
 clean:
-	rm -f $(OBJECTS) $(TARGET)
-	@echo "Cleaned up."
-
-# Run the project
-run: all
-	./$(TARGET)
-
-.PHONY: all clean run
+	rm -rf $(BUILD_DIR)
