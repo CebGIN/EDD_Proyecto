@@ -3,7 +3,7 @@
 Este proyecto implementa el sistema de sucesión para una familia de la mafia italiana. Utiliza una estructura de Árbol Binario y una Lista Enlazada propia para el manejo principal de los datos. La interfaz es controlada mediante el motor gráfico en consola GuayabaConsoleEngine.
 
 ## Estructura del Proyecto
-- `bin/`: Contiene el archivo ejecutable `mafia_system` y los datos principales como `test_data.csv`.
+- `data/`: Contiene los datos de prueba `test_data.csv`.
 - `src/`: Contiene el código fuente organizado en carpetas:
   - `csvReader/`: Carga y guardado de los datos de la familia desde/hacia archivos `.csv`.
   - `mafiaFamily/`: Lógica central del negocio (construcción del árbol `MafiaTree` y algoritmos de sucesión).

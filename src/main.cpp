@@ -4,7 +4,7 @@
 
 int main() {
   AppState state;
-  state.csvPath = "bin/test_data.csv";
+  state.csvPath = "data/test_data.csv";
   state.dataLoaded = false;
 
   cde::LinkedList<FamilyMember> *members = CSVReader::load(state.csvPath);

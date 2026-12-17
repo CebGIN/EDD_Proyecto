@@ -1,0 +1,19 @@
+# Build directories
+build/
+build-*/
+bin/
+
+# Compiled artifacts
+*.o
+*.obj
+*.a
+*.so
+*.dll
+*.exe
+*.out
+mafia_system
+mafia_system.exe
+
+# Editor / OS noise
+.DS_Store
+*.swp
